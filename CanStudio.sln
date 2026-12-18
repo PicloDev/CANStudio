@@ -1,0 +1,31 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CanStudio.App", "src\CanStudio.App\CanStudio.App.csproj", "{A1910CB5-7EB1-4B60-A92A-F92042B7F90D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CanStudio.Cli", "src\CanStudio.Cli\CanStudio.Cli.csproj", "{CF1C705B-3581-458D-BAA3-DC9DB1EBFA31}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CanStudio.DriverHost", "src\CanStudio.DriverHost\CanStudio.DriverHost.csproj", "{E6027D1E-9805-44B5-BAB0-8A43C31629D7}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{A1910CB5-7EB1-4B60-A92A-F92042B7F90D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A1910CB5-7EB1-4B60-A92A-F92042B7F90D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A1910CB5-7EB1-4B60-A92A-F92042B7F90D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A1910CB5-7EB1-4B60-A92A-F92042B7F90D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CF1C705B-3581-458D-BAA3-DC9DB1EBFA31}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CF1C705B-3581-458D-BAA3-DC9DB1EBFA31}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CF1C705B-3581-458D-BAA3-DC9DB1EBFA31}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CF1C705B-3581-458D-BAA3-DC9DB1EBFA31}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E6027D1E-9805-44B5-BAB0-8A43C31629D7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E6027D1E-9805-44B5-BAB0-8A43C31629D7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E6027D1E-9805-44B5-BAB0-8A43C31629D7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E6027D1E-9805-44B5-BAB0-8A43C31629D7}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

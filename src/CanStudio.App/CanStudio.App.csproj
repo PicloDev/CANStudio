@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>AnyCPU;x86;x64</Platforms>
+    <PlatformTarget>x86</PlatformTarget>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\CanStudio.ico</ApplicationIcon>
+    <AssemblyName>CanStudio</AssemblyName>
+    <RootNamespace>CanStudio</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\CanStudio.ico" />
+    <Resource Include="Assets\CanStudioLogo.png" />
+    <Content Condition="Exists('drivers\Ginkgo_Driver.dll')" Include="drivers\Ginkgo_Driver.dll" CopyToOutputDirectory="PreserveNewest" />
+    <Content Condition="Exists('drivers\libusb0.dll')" Include="drivers\libusb0.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

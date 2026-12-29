@@ -81,9 +81,10 @@ public sealed record CanFrameDto(
     bool Extended,
     bool Remote,
     int Length,
-    string DataHex)
+    string DataHex,
+    string? DbcText = null)
 {
-    public static CanFrameDto FromFrame(CanFrame frame) => new(
+    public static CanFrameDto FromFrame(CanFrame frame, string? dbcText = null) => new(
         frame.Sequence,
         frame.Timestamp.ToString("O"),
         frame.Direction == FrameDirection.Rx ? "rx" : "tx",
@@ -92,7 +93,8 @@ public sealed record CanFrameDto(
         frame.Extended,
         frame.Remote,
         frame.Data.Length,
-        frame.DataText);
+        frame.DataText,
+        dbcText ?? (string.IsNullOrEmpty(frame.DbcText) ? null : frame.DbcText));
 }
 
 public sealed record SessionStatus(

@@ -179,15 +179,15 @@
                 <Style TargetType="DataGridRow"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource GridHoverBrush}"/></Trigger><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource GridSelectionBrush}"/></Trigger></Style.Triggers></Style>
               </DataGrid.Resources>
               <DataGrid.Columns>
-                <DataGridTextColumn Header="#" Binding="{Binding Sequence}" Width="78"/>
-                <DataGridTextColumn Header="方向" Binding="{Binding DirectionText}" Width="75"/>
-                <DataGridTextColumn Header="时间" Binding="{Binding TimeText}" Width="112"/>
-                <DataGridTextColumn Header="帧 ID" Binding="{Binding IdText}" Width="112"/>
-                <DataGridTextColumn Header="格式" Binding="{Binding FormatText}" Width="90"/>
-                <DataGridTextColumn Header="类型" Binding="{Binding FrameTypeText}" Width="86"/>
-                <DataGridTextColumn Header="长度" Binding="{Binding DataLength}" Width="72"/>
-                <DataGridTextColumn Header="数据 (HEX)" Binding="{Binding DataText}" Width="210"/>
-                <DataGridTextColumn x:Name="DbcColumn" Header="DBC 解析" Binding="{Binding DbcText}" Width="*" MinWidth="220" Visibility="Collapsed"/>
+                <DataGridTextColumn x:Name="SeqColumn" Header="#" Binding="{Binding Sequence}" Width="0.85*" MinWidth="68"/>
+                <DataGridTextColumn x:Name="DirColumn" Header="方向" Binding="{Binding DirectionText}" Width="0.8*" MinWidth="68"/>
+                <DataGridTextColumn x:Name="TimeColumn" Header="时间" Binding="{Binding TimeText}" Width="1.25*" MinWidth="104"/>
+                <DataGridTextColumn x:Name="IdColumn" Header="帧 ID" Binding="{Binding IdText}" Width="1.2*" MinWidth="104"/>
+                <DataGridTextColumn x:Name="FormatColumn" Header="格式" Binding="{Binding FormatText}" Width="0.95*" MinWidth="80"/>
+                <DataGridTextColumn x:Name="TypeColumn" Header="类型" Binding="{Binding FrameTypeText}" Width="0.95*" MinWidth="80"/>
+                <DataGridTextColumn x:Name="LenColumn" Header="长度" Binding="{Binding DataLength}" Width="0.75*" MinWidth="64"/>
+                <DataGridTextColumn x:Name="DataColumn" Header="数据 (HEX)" Binding="{Binding DataText}" Width="2.6*" MinWidth="200"/>
+                <DataGridTextColumn x:Name="DbcColumn" Header="DBC 解析" Binding="{Binding DbcText}" Width="*" MinWidth="240" Visibility="Collapsed"/>
               </DataGrid.Columns>
             </DataGrid>
 

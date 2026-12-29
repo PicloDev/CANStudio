@@ -134,7 +134,25 @@ public partial class MainWindow : Window
     {
         try
         {
-            _apiServer = new AiApiServer(_session);
+            var dbcCallbacks = new DbcApiCallbacks(
+                GetState: () => (_dbcDatabase, _dbcEnabled),
+                Load: (path, enable) => Dispatcher.Invoke(() =>
+                {
+                    var db = DbcService.LoadFile(path);
+                    ApplyLoadedDbc(db, path, enable, notify: true);
+                    ScheduleSaveSettings();
+                    return (db, _dbcEnabled);
+                }),
+                SetEnabled: enabled => Dispatcher.Invoke(() =>
+                {
+                    _dbcEnabled = enabled && _dbcDatabase is not null;
+                    UpdateDbcUiState();
+                    RecomputeAllFramesDbc();
+                    ScheduleSaveSettings();
+                    return (_dbcDatabase, _dbcEnabled);
+                }),
+                Clear: () => Dispatcher.Invoke(() => ClearDbcButton_Click(this, new RoutedEventArgs())));
+            _apiServer = new AiApiServer(_session, dbcCallbacks: dbcCallbacks);
             await _apiServer.StartAsync(_lifetimeCts.Token);
             SetStatus("AI API 已启动，Codex 可实时访问 CAN 数据");
             await ScanSelectedDriverAsync();
@@ -1557,23 +1575,28 @@ public partial class MainWindow : Window
         try
         {
             var db = DbcService.LoadFile(path);
-            _dbcDatabase = db;
-            _dbcFilePath = path;
-            _dbcEnabled = enable;
-
-            DbcMessages.Clear();
-            foreach (var msg in db.Messages) DbcMessages.Add(msg);
-            if (DbcMessages.Count > 0) DbcMessageCombo.SelectedIndex = 0;
-
-            UpdateDbcUiState();
-            RecomputeAllFramesDbc();
-            if (notify)
-                SetStatus($"已加载 DBC：{db.FileName}（{db.Messages.Count} 条报文，{db.SignalCount} 个信号）");
+            ApplyLoadedDbc(db, path, enable, notify);
         }
         catch (Exception ex)
         {
             if (notify) SetStatus($"加载 DBC 失败：{ex.Message}", true);
         }
+    }
+
+    private void ApplyLoadedDbc(DbcDatabase db, string path, bool enable, bool notify)
+    {
+        _dbcDatabase = db;
+        _dbcFilePath = path;
+        _dbcEnabled = enable;
+
+        DbcMessages.Clear();
+        foreach (var msg in db.Messages) DbcMessages.Add(msg);
+        if (DbcMessages.Count > 0) DbcMessageCombo.SelectedIndex = 0;
+
+        UpdateDbcUiState();
+        RecomputeAllFramesDbc();
+        if (notify)
+            SetStatus($"已加载 DBC：{db.FileName}（{db.Messages.Count} 条报文，{db.SignalCount} 个信号）");
     }
 
     private void ClearDbcButton_Click(object sender, RoutedEventArgs e)
@@ -1600,8 +1623,33 @@ public partial class MainWindow : Window
     private void UpdateDbcUiState()
     {
         var hasDb = _dbcDatabase is not null;
-        SetToggleStyle(DbcButton, hasDb && _dbcEnabled);
-        DbcColumn.Visibility = hasDb && _dbcEnabled ? Visibility.Visible : Visibility.Collapsed;
+        var showDbc = hasDb && _dbcEnabled;
+        SetToggleStyle(DbcButton, showDbc);
+        if (showDbc)
+        {
+            SeqColumn.Width = new DataGridLength(72);
+            DirColumn.Width = new DataGridLength(68);
+            TimeColumn.Width = new DataGridLength(104);
+            IdColumn.Width = new DataGridLength(104);
+            FormatColumn.Width = new DataGridLength(82);
+            TypeColumn.Width = new DataGridLength(78);
+            LenColumn.Width = new DataGridLength(60);
+            DataColumn.Width = new DataGridLength(205);
+            DbcColumn.Visibility = Visibility.Visible;
+            DbcColumn.Width = new DataGridLength(1, DataGridLengthUnitType.Star);
+        }
+        else
+        {
+            DbcColumn.Visibility = Visibility.Collapsed;
+            SeqColumn.Width = new DataGridLength(0.85, DataGridLengthUnitType.Star);
+            DirColumn.Width = new DataGridLength(0.8, DataGridLengthUnitType.Star);
+            TimeColumn.Width = new DataGridLength(1.25, DataGridLengthUnitType.Star);
+            IdColumn.Width = new DataGridLength(1.2, DataGridLengthUnitType.Star);
+            FormatColumn.Width = new DataGridLength(0.95, DataGridLengthUnitType.Star);
+            TypeColumn.Width = new DataGridLength(0.95, DataGridLengthUnitType.Star);
+            LenColumn.Width = new DataGridLength(0.75, DataGridLengthUnitType.Star);
+            DataColumn.Width = new DataGridLength(2.6, DataGridLengthUnitType.Star);
+        }
         DbcViewDictButton.IsEnabled = hasDb;
         DbcClearButton.IsEnabled = hasDb;
         DbcMessageCombo.IsEnabled = hasDb && DbcMessages.Count > 0;

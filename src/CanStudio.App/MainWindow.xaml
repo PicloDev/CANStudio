@@ -19,6 +19,14 @@
           <TextBlock x:Name="ConnectionSummary" Text="未连接设备" Foreground="{DynamicResource TextMutedBrush}"/>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="UpdateButton" Content="检查更新" Click="UpdateButton_Click" Margin="0,0,10,0"
+                  ToolTip="从 PicloDev/CANStudio 检查更新，右键设置启动检查">
+            <Button.ContextMenu>
+              <ContextMenu>
+                <MenuItem x:Name="AutoUpdateMenu" Header="启动时自动检查更新" IsCheckable="True" IsChecked="True" Click="AutoUpdateMenu_Click"/>
+              </ContextMenu>
+            </Button.ContextMenu>
+          </Button>
           <Button x:Name="ApiButton" Click="ApiButton_Click" Margin="0,0,10,0" ToolTip="复制 AI API 连接信息"><StackPanel Orientation="Horizontal"><TextBlock Text="⌁" FontSize="17" Margin="0,0,6,0"/><TextBlock Text="AI API"/></StackPanel></Button>
           <Button x:Name="ThemeButton" Click="ThemeButton_Click" Width="42" ToolTip="切换明暗主题"><TextBlock x:Name="ThemeIcon" Text="☾" FontSize="17"/></Button>
         </StackPanel>

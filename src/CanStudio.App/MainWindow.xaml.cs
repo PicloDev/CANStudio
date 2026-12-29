@@ -160,11 +160,13 @@ public partial class MainWindow : Window
     private void MainWindow_ContentRendered(object? sender, EventArgs e)
     {
         ContentRendered -= MainWindow_ContentRendered;
+        OnUpdateStartup();
         if (_restoreMaximized) WindowState = WindowState.Maximized;
     }
 
     private async void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
+        if (_installStarting) { e.Cancel = true; return; }
         if (_closing) return;
         e.Cancel = true;
         _closing = true;
@@ -568,6 +570,8 @@ public partial class MainWindow : Window
     {
         if (restoreWindowGeometry)
         {
+            AutoUpdateMenu.IsChecked = settings.CheckForUpdatesOnStartup;
+            _lastUpToDateUtc = settings.LastUpToDateUtc;
             if (double.IsFinite(settings.WindowWidth) && settings.WindowWidth >= MinWidth) Width = settings.WindowWidth;
             if (double.IsFinite(settings.WindowHeight) && settings.WindowHeight >= MinHeight) Height = settings.WindowHeight;
             if (settings.WindowLeft.HasValue && settings.WindowTop.HasValue &&
@@ -715,6 +719,8 @@ public partial class MainWindow : Window
             WindowLeft = double.IsFinite(bounds.Left) ? bounds.Left : null,
             WindowTop = double.IsFinite(bounds.Top) ? bounds.Top : null,
             IsMaximized = WindowState == WindowState.Maximized,
+            CheckForUpdatesOnStartup = AutoUpdateMenu.IsChecked,
+            LastUpToDateUtc = _lastUpToDateUtc,
             DarkMode = _darkMode,
             DriverTag = SelectedDriver(),
             DeviceIndex = selectedDevice?.Index ?? _preferredDeviceIndex,

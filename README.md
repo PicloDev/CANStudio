@@ -2,9 +2,21 @@
 
 Windows CAN 总线调试工具，支持 Ginkgo、虚拟总线、报文记录与命令行自动化。
 
-[![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/yuany3566-oss/CANStudio/releases/latest) ![C#](https://img.shields.io/badge/C%23-NET_8-3949ab) [![Release](https://img.shields.io/github/v/release/yuany3566-oss/CANStudio)](https://github.com/yuany3566-oss/CANStudio/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-x64-0078D4)](https://github.com/PicloDev/CANStudio/releases/latest) ![C#](https://img.shields.io/badge/C%23-NET_8-3949ab) [![Release](https://img.shields.io/github/v/release/PicloDev/CANStudio)](https://github.com/PicloDev/CANStudio/releases/latest)
 
-**[下载 Windows 版](https://github.com/yuany3566-oss/CANStudio/releases/latest/download/CANStudio-win-x64.zip)** · [版本记录](https://github.com/yuany3566-oss/CANStudio/releases) · [反馈问题](https://github.com/yuany3566-oss/CANStudio/issues) · [参与开发](CONTRIBUTING.md)
+[本分支发布页](https://github.com/PicloDev/CANStudio/releases) · [反馈问题](https://github.com/PicloDev/CANStudio/issues) · [参与开发](CONTRIBUTING.md)
+
+## 桌面自动更新
+
+从 v1.2.0 起，主窗口启动时在后台检查 PicloDev/CANStudio 的最新正式 Release。有新版本时右上角显示“更新至 v…”。点击按钮可手动检查，右键可关闭启动检查。未发布、离线或检查失败不影响采集。更新检查只查询版本，不上传报文、DBC、配置或设备信息。
+
+v1.2.2 起优先通过 GitHub Releases 的 /releases/latest 链接识别正式标签，从同一个标签读取 SHA256SUMS.txt 和安装包长度。发布页访问失败时才回退到 REST API，不需要令牌或独立服务器。校验清单格式错误时停止更新。确认没有新版后，6 小时内启动会跳过重复检查，手动检查不受影响。
+
+1. 先导出需要保留的报文，停止发送并断开设备。点击更新按钮确认下载。下载结束时如果设备已经重新连接，安装会取消。
+2. 程序校验 同一版本的 SHA-256 摘要、文件长度和程序集版本，然后保存设置、退出、替换 win-x86 目录并重新启动。哈希用于检查文件完整性，不代替发布者签名。更新源的发布权限应严格管理。
+3. 原目录保留为同级的 `.canstudio-<随机编号>.previous`。如果新进程在确认启动之前退出，安装组件会尝试恢复旧目录。若启动超过 30 秒仍未确认，不强制结束进程，请检查同级 .log 文件。手动恢复前请退出所有相关进程，先将当前 win-x86 改名保留，再将备份改名为 win-x86。
+
+更新范围仅为桌面端及 driver-host。请将自定义文件放在 win-x86 之外。设置位于 %LOCALAPPDATA%\CanStudio，外部 DBC、发送列表和命令行工具不随桌面包替换。旧版没有更新入口，需要先手动切换到支持更新的版本。[发布步骤](CONTRIBUTING.md#桌面升级包)。
 
 ## Agent API 快速上手
 
@@ -41,9 +53,9 @@ $status | ConvertTo-Json -Depth 8
 
 ## 安装
 
-下载 `CANStudio-win-x64.zip`，GitHub 自动生成的 Source code 压缩包仅供源码开发。解压后双击 `start-canstudio.cmd`。桌面端和驱动进程使用 x86，命令行使用 x64，保留 `publish` 下的目录结构。
+桌面升级包 `CANStudio-desktop-win-x86.zip` 可解压到空的 `publish\win-x86` 目录，运行其中的 `CanStudio.exe`。若下载完整工具包 `CANStudio-win-x64.zip`，请保留原目录结构。GitHub 自动生成的 Source code 压缩包仅供源码开发。完整工具包解压后双击 `start-canstudio.cmd`。桌面端和驱动进程使用 x86，命令行使用 x64，保留 `publish` 下的目录结构。
 
-可用 PowerShell 执行 `Get-FileHash .\CANStudio-win-x64.zip -Algorithm SHA256`，与同一版本的 `SHA256SUMS.txt` 核对。
+桌面包可用 PowerShell 执行 `Get-FileHash .\CANStudio-desktop-win-x86.zip -Algorithm SHA256`，与同一版本的 `SHA256SUMS.txt` 核对。
 
 ## 第一次使用
 

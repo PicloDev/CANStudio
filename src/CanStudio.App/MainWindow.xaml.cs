@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     private readonly List<CanFrame> _matchedBuffer = new(512);
     private readonly CanSessionService _session = new();
     private readonly DispatcherTimer _uiTimer;
+    private readonly DispatcherTimer _settingsSaveTimer;
     private readonly Queue<CanFrame> _pendingFrames = new();
     private readonly object _pendingLock = new();
     private readonly CancellationTokenSource _lifetimeCts = new();
@@ -46,10 +47,44 @@ public partial class MainWindow : Window
     private bool _advancedFilterEnabled;
     private bool _hideTxFrames;
     private bool _hideRxFrames;
+    private bool _curveMode;
+    private bool _curvePaused;
+    private bool _curveSyncing;
+    private bool _curveUsePointAxis;
+    private DbcDatabase? _dbcDatabase;
+    private bool _dbcEnabled;
+    private string? _dbcFilePath;
+    private DateTimeOffset? _curveEpoch;
+    private double _curveViewStart;
+    private double _curveViewEnd = Controls.CurvePlotSurface.LiveWindowSeconds;
     private bool _closing;
     private bool _restoreMaximized;
+    private int? _preferredDeviceIndex;
+    private string? _preferredDeviceSerial;
+    private readonly List<CurveSeriesData> _curveSeriesData = [];
 
     private readonly record struct CompiledFilterRule(bool Extended, bool Remote, uint? Id);
+
+    public ObservableCollection<CurveSeriesConfig> CurveItems { get; } = [];
+    public ObservableCollection<DbcMessage> DbcMessages { get; } = [];
+    public ObservableCollection<DbcSendSignalItem> DbcSendSignals { get; } = [];
+
+    public sealed class DbcSendSignalItem : INotifyPropertyChanged
+    {
+        private string _valueText = "0";
+        public required DbcSignal Signal { get; init; }
+        public string Name => Signal.Name;
+        public string Unit => Signal.Unit;
+        public string RangeText => Signal.RangeText;
+        public string FormatInfo => $"{Signal.DataTypeText} · {(Signal.IsLittleEndian ? "Intel" : "Motorola")}";
+        public string Hint => !string.IsNullOrWhiteSpace(Signal.ValueTableSummary) ? Signal.ValueTableSummary : Signal.Comment;
+        public string ValueText
+        {
+            get => _valueText;
+            set { if (_valueText != value) { _valueText = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ValueText))); } }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
 
     public ObservableCollection<AdvancedSendItem> AdvancedItems { get; } =
     [
@@ -72,12 +107,24 @@ public partial class MainWindow : Window
         foreach (var bitrate in new[] { 1_000_000, 800_000, 666_000, 500_000, 400_000, 250_000, 200_000, 125_000, 100_000, 80_000, 50_000, 40_000, 20_000, 10_000, 5_000 })
             BitrateCombo.Items.Add(new ComboBoxItem { Content = $"{bitrate / 1000} kbit/s", Tag = bitrate });
         BitrateCombo.SelectedIndex = 7;
+        CurvePlot.ViewRangeChangedManually += CurvePlot_ViewRangeChangedManually;
+        CurveTimeline.RegionChanged += CurveTimeline_RegionChanged;
         LoadApplicationSettings();
+        ChannelCombo.SelectionChanged += (_, _) => ScheduleSaveSettings();
+        BitrateCombo.SelectionChanged += (_, _) => ScheduleSaveSettings();
+        DeviceCombo.SelectionChanged += (_, _) => ScheduleSaveSettings();
+        ListenOnlyCheck.Checked += (_, _) => ScheduleSaveSettings();
+        ListenOnlyCheck.Unchecked += (_, _) => ScheduleSaveSettings();
+        AutoScrollCheck.Checked += (_, _) => ScheduleSaveSettings();
+        AutoScrollCheck.Unchecked += (_, _) => ScheduleSaveSettings();
+        PauseDisplayCheck.Checked += (_, _) => ScheduleSaveSettings();
+        PauseDisplayCheck.Unchecked += (_, _) => ScheduleSaveSettings();
 
         FramesGrid.ItemsSource = _visibleFrames;
         _session.FramesReceived += Session_FramesReceived;
         _session.StatusChanged += Session_StatusChanged;
         _uiTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, UiTimer_Tick, Dispatcher);
+        _settingsSaveTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(400), DispatcherPriority.Background, SettingsSaveTimer_Tick, Dispatcher);
         Loaded += MainWindow_Loaded;
         ContentRendered += MainWindow_ContentRendered;
         Closing += MainWindow_Closing;
@@ -106,6 +153,7 @@ public partial class MainWindow : Window
         if (_closing) return;
         e.Cancel = true;
         _closing = true;
+        _settingsSaveTimer.Stop();
         SaveApplicationSettings();
         _lifetimeCts.Cancel();
         _uiTimer.Stop();
@@ -170,13 +218,18 @@ public partial class MainWindow : Window
 
         var hasFilter = HasActiveFilter;
         _matchedBuffer.Clear();
+        var curveUpdated = false;
         for (var i = 0; i < _drainBuffer.Count; i++)
         {
             var frame = _drainBuffer[i];
+            if (_dbcEnabled && _dbcDatabase is not null)
+                ApplyDbcDecode(frame);
             _allFrames.Add(frame);
             if (!hasFilter || FilterFrame(frame)) _matchedBuffer.Add(frame);
+            if (!_curvePaused && ProcessFrameForCurves(frame)) curveUpdated = true;
         }
         _drainBuffer.Clear();
+        if (_curveMode && curveUpdated) RefreshCurveView();
         if (_matchedBuffer.Count == 0) return;
 
         var autoScroll = AutoScrollCheck.IsChecked == true;
@@ -234,11 +287,15 @@ public partial class MainWindow : Window
         TxCountText.Text = status.Sent.ToString("N0");
         ConnectButton.Content = status.Connected ? "断开设备" : "连接设备";
         ConnectButton.Background = status.Connected ? FindBrush("DangerBrush") : FindBrush("AccentBrush");
+        CurveConnectButton.Content = ConnectButton.Content;
+        CurveConnectButton.Background = ConnectButton.Background;
+        CurveConnectButton.BorderBrush = ConnectButton.Background;
         StartButton.IsEnabled = status.Connected && !status.Running;
         StopButton.IsEnabled = status.Running;
         SendButton.IsEnabled = status.Connected;
         PeriodicButton.IsEnabled = status.Connected;
         AdvancedSendButton.IsEnabled = status.Connected && _advancedSendCts is null;
+        DbcSendButton.IsEnabled = status.Connected && DbcMessageCombo.SelectedItem is DbcMessage;
         ScanButton.IsEnabled = !status.Connected;
         if (!status.Connected)
         {
@@ -262,7 +319,12 @@ public partial class MainWindow : Window
             SetStatus("正在扫描设备…");
             var devices = await _session.ScanAsync(SelectedDriver(), _lifetimeCts.Token);
             DeviceCombo.ItemsSource = devices;
-            DeviceCombo.SelectedIndex = devices.Count > 0 ? 0 : -1;
+            var matchIndex = -1;
+            if (!string.IsNullOrEmpty(_preferredDeviceSerial))
+                matchIndex = devices.ToList().FindIndex(d => string.Equals(d.SerialNumber, _preferredDeviceSerial, StringComparison.OrdinalIgnoreCase));
+            if (matchIndex < 0 && _preferredDeviceIndex.HasValue)
+                matchIndex = devices.ToList().FindIndex(d => d.Index == _preferredDeviceIndex.Value);
+            DeviceCombo.SelectedIndex = matchIndex >= 0 ? matchIndex : (devices.Count > 0 ? 0 : -1);
             SetStatus(devices.Count > 0 ? $"找到 {devices.Count} 个设备" : "未发现设备");
         }
         catch (Exception ex)
@@ -278,6 +340,7 @@ public partial class MainWindow : Window
         try
         {
             ConnectButton.IsEnabled = false;
+            CurveConnectButton.IsEnabled = false;
             if (_session.Status.Connected)
             {
                 await _session.DisconnectAsync(_lifetimeCts.Token);
@@ -292,7 +355,7 @@ public partial class MainWindow : Window
             SetStatus("设备已连接，正在接收 CAN 数据");
         }
         catch (Exception ex) { SetStatus(ex.Message, true); }
-        finally { ConnectButton.IsEnabled = true; }
+        finally { ConnectButton.IsEnabled = true; CurveConnectButton.IsEnabled = true; }
     }
 
     private async void StartButton_Click(object sender, RoutedEventArgs e)
@@ -312,6 +375,7 @@ public partial class MainWindow : Window
         await _session.ClearAsync(_lifetimeCts.Token);
         _allFrames.Clear();
         _visibleFrames.Clear();
+        ClearAllCurveSamples();
         lock (_pendingLock)
         {
             _pendingFrames.Clear();
@@ -482,9 +546,96 @@ public partial class MainWindow : Window
     {
         var settings = AppSettingsService.Load();
         if (settings is null) return;
+        ApplyApplicationSettings(settings, restoreWindowGeometry: true);
+    }
 
-        if (double.IsFinite(settings.WindowWidth) && settings.WindowWidth >= MinWidth) Width = settings.WindowWidth;
-        if (double.IsFinite(settings.WindowHeight) && settings.WindowHeight >= MinHeight) Height = settings.WindowHeight;
+    private void ApplyApplicationSettings(AppSettings settings, bool restoreWindowGeometry)
+    {
+        if (restoreWindowGeometry)
+        {
+            if (double.IsFinite(settings.WindowWidth) && settings.WindowWidth >= MinWidth) Width = settings.WindowWidth;
+            if (double.IsFinite(settings.WindowHeight) && settings.WindowHeight >= MinHeight) Height = settings.WindowHeight;
+            if (settings.WindowLeft.HasValue && settings.WindowTop.HasValue &&
+                double.IsFinite(settings.WindowLeft.Value) && double.IsFinite(settings.WindowTop.Value))
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual;
+                Left = settings.WindowLeft.Value;
+                Top = settings.WindowTop.Value;
+            }
+            _restoreMaximized = settings.IsMaximized;
+        }
+
+        // 恢复设备连接设置
+        if (!string.IsNullOrWhiteSpace(settings.DriverTag))
+        {
+            for (var i = 0; i < DriverCombo.Items.Count; i++)
+            {
+                if (DriverCombo.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag?.ToString(), settings.DriverTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    DriverCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        _preferredDeviceIndex = settings.DeviceIndex;
+        _preferredDeviceSerial = settings.DeviceSerialNumber;
+        if (settings.Channel.HasValue)
+        {
+            for (var i = 0; i < ChannelCombo.Items.Count; i++)
+            {
+                if (ChannelCombo.Items[i] is ComboBoxItem item &&
+                    int.TryParse(item.Tag?.ToString(), out var ch) && ch == settings.Channel.Value)
+                {
+                    ChannelCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        if (settings.Bitrate.HasValue)
+        {
+            for (var i = 0; i < BitrateCombo.Items.Count; i++)
+            {
+                if (BitrateCombo.Items[i] is ComboBoxItem item &&
+                    item.Tag is int br && br == settings.Bitrate.Value)
+                {
+                    BitrateCombo.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+        ListenOnlyCheck.IsChecked = settings.ListenOnly;
+
+        // 恢复显示与筛选设置
+        _hideTxFrames = settings.HideTxFrames;
+        _hideRxFrames = settings.HideRxFrames;
+        SetToggleStyle(HideTxButton, _hideTxFrames);
+        SetToggleStyle(HideRxButton, _hideRxFrames);
+        if (settings.SearchFilter is not null)
+        {
+            FilterTextBox.Text = settings.SearchFilter;
+            _searchFilter = settings.SearchFilter.Trim();
+        }
+        if (settings.AutoScroll.HasValue) AutoScrollCheck.IsChecked = settings.AutoScroll.Value;
+        PauseDisplayCheck.IsChecked = settings.PauseDisplay;
+        if (settings.CurveFollowLatest.HasValue)
+        {
+            _curveSyncing = true;
+            CurveFollowCheck.IsChecked = settings.CurveFollowLatest.Value;
+            _curveSyncing = false;
+        }
+        _curveUsePointAxis = string.Equals(settings.CurveXAxisMode, "Points", StringComparison.OrdinalIgnoreCase);
+        _curveSyncing = true;
+        CurveXAxisCombo.SelectedIndex = _curveUsePointAxis ? 1 : 0;
+        _curveSyncing = false;
+
+        // 恢复基本操作发送设置
+        if (settings.SendId is not null) SendIdTextBox.Text = settings.SendId;
+        if (settings.SendData is not null) SendDataTextBox.Text = settings.SendData;
+        ExtendedCheck.IsChecked = settings.SendExtended;
+        RemoteCheck.IsChecked = settings.SendRemote;
+        if (settings.SendIntervalMs is not null) IntervalTextBox.Text = settings.SendIntervalMs;
+
         AdvancedItems.Clear();
         foreach (var item in (settings.AdvancedItems ?? []).Take(999)) AdvancedItems.Add(item);
         RenumberAdvancedItems();
@@ -504,53 +655,166 @@ public partial class MainWindow : Window
         _advancedFilterEnabled = settings.AdvancedFilterEnabled == true && AdvancedFilterItems.Count > 0;
         CompileAdvancedFilters();
         SetToggleStyle(AdvancedFilterButton, _advancedFilterEnabled);
-        OperationTabControl.SelectedIndex = settings.OperationTabIndex is 0 or 1 ? settings.OperationTabIndex : 0;
+        OperationTabControl.SelectedIndex = settings.OperationTabIndex is 0 or 1 or 2 ? settings.OperationTabIndex : 0;
+        if (!string.IsNullOrWhiteSpace(settings.DbcFilePath) && File.Exists(settings.DbcFilePath))
+        {
+            TryLoadDbcFile(settings.DbcFilePath, enable: settings.DbcEnabled, notify: false);
+        }
         if (settings.AdvancedRepeat is not null) AdvancedRepeatTextBox.Text = settings.AdvancedRepeat;
         if (settings.AdvancedFrameGapMs is not null) AdvancedFrameGapTextBox.Text = settings.AdvancedFrameGapMs;
         if (settings.AdvancedBatchGapMs is not null) AdvancedBatchGapTextBox.Text = settings.AdvancedBatchGapMs;
-        _restoreMaximized = settings.IsMaximized;
+        CurveItems.Clear();
+        _curveSeriesData.Clear();
+        if (settings.CurveItems is not null)
+        {
+            foreach (var item in settings.CurveItems.OfType<CurveSeriesConfig>().Take(32))
+            {
+                if (string.IsNullOrWhiteSpace(item.ColorHex))
+                    item.ColorHex = CurveSeriesConfig.Palette[CurveItems.Count % CurveSeriesConfig.Palette.Length];
+                item.LatestValueText = "—";
+                CurveItems.Add(item);
+                _curveSeriesData.Add(CompileCurveSeries(item));
+            }
+        }
+        _curveMode = settings.CurveMode;
+        ApplyCurveModeLayout();
+        if (_darkMode != settings.DarkMode)
+        {
+            _darkMode = !settings.DarkMode;
+            ThemeButton_Click(this, new RoutedEventArgs());
+        }
+    }
+
+    private AppSettings CaptureCurrentSettings()
+    {
+        AdvancedGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        AdvancedGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        var selectedDevice = DeviceCombo.SelectedItem as CanDevice;
+        var selectedChannel = ChannelCombo.SelectedItem is ComboBoxItem chItem && int.TryParse(chItem.Tag?.ToString(), out var ch) ? ch : 0;
+        var selectedBitrate = BitrateCombo.SelectedItem is ComboBoxItem brItem && brItem.Tag is int br ? br : 500_000;
+        return new AppSettings
+        {
+            WindowWidth = Math.Max(MinWidth, bounds.Width),
+            WindowHeight = Math.Max(MinHeight, bounds.Height),
+            WindowLeft = double.IsFinite(bounds.Left) ? bounds.Left : null,
+            WindowTop = double.IsFinite(bounds.Top) ? bounds.Top : null,
+            IsMaximized = WindowState == WindowState.Maximized,
+            DarkMode = _darkMode,
+            DriverTag = SelectedDriver(),
+            DeviceIndex = selectedDevice?.Index ?? _preferredDeviceIndex,
+            DeviceSerialNumber = selectedDevice?.SerialNumber ?? _preferredDeviceSerial,
+            Channel = selectedChannel,
+            Bitrate = selectedBitrate,
+            ListenOnly = ListenOnlyCheck.IsChecked == true,
+            HideTxFrames = _hideTxFrames,
+            HideRxFrames = _hideRxFrames,
+            CurveMode = _curveMode,
+            CurveFollowLatest = CurveFollowCheck.IsChecked == true,
+            CurveXAxisMode = _curveUsePointAxis ? "Points" : "Time",
+            SearchFilter = FilterTextBox.Text,
+            AutoScroll = AutoScrollCheck.IsChecked == true,
+            PauseDisplay = PauseDisplayCheck.IsChecked == true,
+            SendId = SendIdTextBox.Text,
+            SendData = SendDataTextBox.Text,
+            SendExtended = ExtendedCheck.IsChecked == true,
+            SendRemote = RemoteCheck.IsChecked == true,
+            SendIntervalMs = IntervalTextBox.Text,
+            AdvancedItems = AdvancedItems.Select(item => new AdvancedSendItem
+            {
+                Sequence = item.Sequence,
+                Enabled = item.Enabled,
+                FrameFormat = item.FrameFormat,
+                FrameType = item.FrameType,
+                Id = item.Id,
+                Data = item.Data,
+                Note = item.Note
+            }).ToList(),
+            AdvancedFilterEnabled = _advancedFilterEnabled,
+            AdvancedFilterItems = AdvancedFilterItems.Select(item => new AdvancedFilterItem
+            {
+                FrameFormat = item.FrameFormat,
+                FrameType = item.FrameType,
+                Id = item.Id
+            }).ToList(),
+            OperationTabIndex = OperationTabControl.SelectedIndex is 0 or 1 or 2 ? OperationTabControl.SelectedIndex : 0,
+            DbcFilePath = _dbcFilePath,
+            DbcEnabled = _dbcEnabled,
+            AdvancedRepeat = AdvancedRepeatTextBox.Text,
+            AdvancedFrameGapMs = AdvancedFrameGapTextBox.Text,
+            AdvancedBatchGapMs = AdvancedBatchGapTextBox.Text,
+            CurveItems = CurveItems.Select(item => new CurveSeriesConfig
+            {
+                Key = item.Key,
+                Enabled = item.Enabled,
+                Name = item.Name,
+                IdHex = item.IdHex,
+                ByteFilter = item.ByteFilter,
+                ByteRange = item.ByteRange,
+                DataType = item.DataType,
+                ByteOrder = item.ByteOrder,
+                Scale = item.Scale,
+                ColorHex = item.ColorHex
+            }).ToList()
+        };
     }
 
     private void SaveApplicationSettings()
     {
         try
         {
-            AdvancedGrid.CommitEdit(DataGridEditingUnit.Cell, true);
-            AdvancedGrid.CommitEdit(DataGridEditingUnit.Row, true);
-            AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Cell, true);
-            AdvancedFilterGrid.CommitEdit(DataGridEditingUnit.Row, true);
-            var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
-            AppSettingsService.Save(new AppSettings
-            {
-                WindowWidth = Math.Max(MinWidth, bounds.Width),
-                WindowHeight = Math.Max(MinHeight, bounds.Height),
-                IsMaximized = WindowState == WindowState.Maximized,
-                AdvancedItems = AdvancedItems.Select(item => new AdvancedSendItem
-                {
-                    Sequence = item.Sequence,
-                    Enabled = item.Enabled,
-                    FrameFormat = item.FrameFormat,
-                    FrameType = item.FrameType,
-                    Id = item.Id,
-                    Data = item.Data,
-                    Note = item.Note
-                }).ToList(),
-                AdvancedFilterEnabled = _advancedFilterEnabled,
-                AdvancedFilterItems = AdvancedFilterItems.Select(item => new AdvancedFilterItem
-                {
-                    FrameFormat = item.FrameFormat,
-                    FrameType = item.FrameType,
-                    Id = item.Id
-                }).ToList(),
-                OperationTabIndex = OperationTabControl.SelectedIndex is 0 or 1 ? OperationTabControl.SelectedIndex : 0,
-                AdvancedRepeat = AdvancedRepeatTextBox.Text,
-                AdvancedFrameGapMs = AdvancedFrameGapTextBox.Text,
-                AdvancedBatchGapMs = AdvancedBatchGapTextBox.Text
-            });
+            AppSettingsService.Save(CaptureCurrentSettings());
         }
         catch (Exception ex)
         {
             SetStatus($"保存窗口、发送列表和高级筛选设置失败：{ex.Message}", true);
+        }
+    }
+
+    private void ExportConfigButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Filter = "INI 配置文件 (*.ini)|*.ini",
+            DefaultExt = ".ini",
+            AddExtension = true,
+            FileName = $"CanStudio_{DateTime.Now:yyyyMMdd_HHmmss}.ini"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            ConfigIniService.Save(dialog.FileName, CaptureCurrentSettings());
+            SetStatus($"已导出全部配置到 {dialog.FileName}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"导出配置失败：{ex.Message}", true);
+        }
+    }
+
+    private void ImportConfigButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "INI 配置文件 (*.ini)|*.ini|所有文件 (*.*)|*.*"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var settings = ConfigIniService.Load(dialog.FileName);
+            ApplyApplicationSettings(settings, restoreWindowGeometry: false);
+            for (var i = 0; i < _curveSeriesData.Count; i++)
+                BackfillCurveSeries(_curveSeriesData[i]);
+            RebuildVisibleFrames();
+            RefreshCurveView();
+            SaveApplicationSettings();
+            SetStatus($"已从 {dialog.FileName} 导入全部配置（{CurveItems.Count} 条曲线，{AdvancedItems.Count} 条发送列表）");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"导入配置失败：{ex.Message}", true);
         }
     }
 
@@ -673,6 +937,7 @@ public partial class MainWindow : Window
         if (string.Equals(nextFilter, _searchFilter, StringComparison.Ordinal)) return;
         _searchFilter = nextFilter;
         RebuildVisibleFrames();
+        ScheduleSaveSettings();
     }
 
     private bool FilterFrame(CanFrame frame)
@@ -683,7 +948,8 @@ public partial class MainWindow : Window
         if (_searchFilter.Length == 0) return true;
         return frame.IdText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
                frame.DataText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
-               frame.DirectionText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase);
+               frame.DirectionText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase) ||
+               (_dbcEnabled && frame.DbcText.Contains(_searchFilter, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool MatchesCompiledAdvancedFilter(CanFrame frame)
@@ -742,6 +1008,7 @@ public partial class MainWindow : Window
         _hideTxFrames = !_hideTxFrames;
         SetToggleStyle(HideTxButton, _hideTxFrames);
         RebuildVisibleFrames();
+        ScheduleSaveSettings();
         SetStatus(_hideTxFrames ? "已隐藏发送帧" : "已恢复显示发送帧");
     }
 
@@ -750,6 +1017,7 @@ public partial class MainWindow : Window
         _hideRxFrames = !_hideRxFrames;
         SetToggleStyle(HideRxButton, _hideRxFrames);
         RebuildVisibleFrames();
+        ScheduleSaveSettings();
         SetStatus(_hideRxFrames ? "已隐藏接收帧" : "已恢复显示接收帧");
     }
 
@@ -769,6 +1037,7 @@ public partial class MainWindow : Window
         SetToggleStyle(AdvancedFilterButton, _advancedFilterEnabled);
         AdvancedFilterPopup.IsOpen = false;
         RebuildVisibleFrames();
+        ScheduleSaveSettings();
         SetStatus(_advancedFilterEnabled ? $"高级筛选已应用，共 {AdvancedFilterItems.Count} 条条件" : "高级筛选无条件，已关闭");
     }
 
@@ -778,6 +1047,7 @@ public partial class MainWindow : Window
         SetToggleStyle(AdvancedFilterButton, false);
         AdvancedFilterPopup.IsOpen = false;
         RebuildVisibleFrames();
+        ScheduleSaveSettings();
         SetStatus("高级筛选已清除");
     }
 
@@ -798,6 +1068,412 @@ public partial class MainWindow : Window
         SetToggleStyle(AdvancedFilterButton, _advancedFilterEnabled);
         SetToggleStyle(HideTxButton, _hideTxFrames);
         SetToggleStyle(HideRxButton, _hideRxFrames);
+        SetToggleStyle(CurveModeButton, _curveMode);
+        SetToggleStyle(DbcButton, _dbcEnabled && _dbcDatabase is not null);
+        CurvePlot.SetTheme(_darkMode);
+        CurveTimeline.SetTheme(_darkMode);
+        ScheduleSaveSettings();
+    }
+
+    private void SettingsSaveTimer_Tick(object? sender, EventArgs e)
+    {
+        _settingsSaveTimer.Stop();
+        if (!_closing) SaveApplicationSettings();
+    }
+
+    private void ScheduleSaveSettings()
+    {
+        if (!IsLoaded || _closing) return;
+        _settingsSaveTimer.Stop();
+        _settingsSaveTimer.Start();
+    }
+
+    private void CurveModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        _curveMode = !_curveMode;
+        ApplyCurveModeLayout();
+        SaveApplicationSettings();
+        if (_curveMode)
+        {
+            RefreshCurveView();
+            SetStatus("已切换到曲线显示模式");
+        }
+        else
+        {
+            SetStatus("已返回帧列表显示模式");
+        }
+    }
+
+    private void ApplyCurveModeLayout()
+    {
+        SetToggleStyle(CurveModeButton, _curveMode);
+        FramesGrid.Visibility = _curveMode ? Visibility.Collapsed : Visibility.Visible;
+        CurveModePanel.Visibility = _curveMode ? Visibility.Visible : Visibility.Collapsed;
+        LeftCardsScroll.Visibility = _curveMode ? Visibility.Collapsed : Visibility.Visible;
+        CurveListCard.Visibility = _curveMode ? Visibility.Visible : Visibility.Collapsed;
+        CurveConnectButton.Visibility = _curveMode ? Visibility.Visible : Visibility.Collapsed;
+        OperationCard.Visibility = _curveMode ? Visibility.Collapsed : Visibility.Visible;
+        RightGapRow.Height = _curveMode ? new GridLength(0) : new GridLength(14);
+        OperationRow.Height = _curveMode ? new GridLength(0) : new GridLength(300);
+    }
+
+    private void CurvePauseButton_Click(object sender, RoutedEventArgs e)
+    {
+        _curvePaused = !_curvePaused;
+        CurvePauseButton.Content = _curvePaused ? "▶  继续" : "Ⅱ  暂停曲线";
+        SetStatus(_curvePaused ? "曲线刷新已暂停 · CAN 接收继续" : "曲线刷新已恢复");
+    }
+
+    private void CurveResetView_Click(object sender, RoutedEventArgs e)
+    {
+        _curveSyncing = true;
+        CurveFollowCheck.IsChecked = true;
+        _curveSyncing = false;
+        CurvePlot.ResetYRange();
+        RefreshCurveView();
+    }
+
+    private void CurveClearSamples_Click(object sender, RoutedEventArgs e)
+    {
+        ClearAllCurveSamples();
+        SetStatus("已清空曲线采样点（保留曲线配置）");
+    }
+
+    private void CurveFollowCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_curveSyncing || !IsLoaded) return;
+        if (CurveFollowCheck.IsChecked == true)
+            RefreshCurveView();
+    }
+
+    private void CurveXAxisCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_curveSyncing || !IsLoaded) return;
+        var nextByPoints = (CurveXAxisCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() == "Points";
+        if (nextByPoints == _curveUsePointAxis) return;
+        _curveUsePointAxis = nextByPoints;
+        _curveSyncing = true;
+        CurveFollowCheck.IsChecked = true;
+        _curveSyncing = false;
+        RefreshCurveView();
+        SaveApplicationSettings();
+        SetStatus(_curveUsePointAxis ? "曲线横轴已切换为点数轴" : "曲线横轴已切换为时间轴");
+    }
+
+    private void CurvePlot_ViewRangeChangedManually(double xMin, double xMax)
+    {
+        if (_curveSyncing) return;
+        _curveSyncing = true;
+        _curveViewStart = Math.Max(0, xMin);
+        _curveViewEnd = Math.Max(_curveViewStart + 0.05, xMax);
+        CurveFollowCheck.IsChecked = false;
+        _curveSyncing = false;
+        UpdateCurveTimeline();
+    }
+
+    private void CurveTimeline_RegionChanged(double regionStart, double regionEnd)
+    {
+        if (_curveSyncing) return;
+        _curveSyncing = true;
+        _curveViewStart = Math.Max(0, regionStart);
+        _curveViewEnd = Math.Max(_curveViewStart + 0.05, regionEnd);
+        CurveFollowCheck.IsChecked = false;
+        _curveSyncing = false;
+        CurvePlot.SetData(_curveSeriesData, _curveViewStart, _curveViewEnd, _curveUsePointAxis);
+    }
+
+    private void AddCurveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurveItems.Count >= 32)
+        {
+            SetStatus("最多支持同时配置 32 条曲线。", true);
+            return;
+        }
+        var recentIds = _allFrames.ToArray().Select(f => f.IdText).Distinct(StringComparer.OrdinalIgnoreCase).Take(64);
+        var dialog = new Controls.AddCurveDialog(recentIds, PickNextCurveColor(), _darkMode) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.ResultConfig is null) return;
+
+        var config = dialog.ResultConfig;
+        var data = new CurveSeriesData(config) { Rule = dialog.ResultRule, IsValid = true };
+        CurveItems.Add(config);
+        _curveSeriesData.Add(data);
+        BackfillCurveSeries(data);
+        RefreshCurveView();
+        SaveApplicationSettings();
+        SetStatus($"已添加曲线：{config.Name} ({config.IdHex}, 字节 {config.ByteRange}, {config.DataType})，回溯 {data.Count} 点");
+    }
+
+    private void CurveListGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (CurveListGrid.SelectedItem is not CurveSeriesConfig config) return;
+        if (e.OriginalSource is DependencyObject dep)
+        {
+            var cur = dep;
+            while (cur is not null && cur is not ListBoxItem)
+            {
+                if (cur is Button or CheckBox) return;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+        }
+
+        var recentIds = _allFrames.ToArray().Select(f => f.IdText).Distinct(StringComparer.OrdinalIgnoreCase).Take(64);
+        var dialog = new Controls.AddCurveDialog(recentIds, config.ColorHex, _darkMode, config) { Owner = this };
+        if (dialog.ShowDialog() != true || dialog.ResultConfig is null) return;
+
+        var updated = dialog.ResultConfig;
+        var series = _curveSeriesData.FirstOrDefault(s => ReferenceEquals(s.Config, config));
+        var ruleChanged = series is null || !series.IsValid || series.Rule != dialog.ResultRule;
+
+        config.Name = updated.Name;
+        config.IdHex = updated.IdHex;
+        config.ByteFilter = updated.ByteFilter;
+        config.ByteRange = updated.ByteRange;
+        config.DataType = updated.DataType;
+        config.ByteOrder = updated.ByteOrder;
+        config.Scale = updated.Scale;
+        config.ColorHex = updated.ColorHex;
+
+        if (series is not null)
+        {
+            series.Rule = dialog.ResultRule;
+            series.IsValid = true;
+            series.ErrorMessage = null;
+            if (ruleChanged)
+            {
+                series.ClearSamples();
+                BackfillCurveSeries(series);
+            }
+        }
+
+        RefreshCurveView();
+        SaveApplicationSettings();
+        SetStatus($"已更新曲线：{config.Name} ({config.IdHex}, 字节 {config.ByteRange}, {config.DataType}, {config.ByteOrder})");
+    }
+
+    private async void ExportDataButton_Click(object sender, RoutedEventArgs e) => await ExportDataInteractiveAsync(_curveMode);
+    private async void CurveExportButton_Click(object sender, RoutedEventArgs e) => await ExportDataInteractiveAsync(true);
+
+    private async Task ExportDataInteractiveAsync(bool defaultToCurves)
+    {
+        var allSnapshot = _allFrames.ToArray();
+        var totalCurvePoints = _curveSeriesData.Sum(s => s.Count);
+        var dialog = new Controls.ExportDataDialog(
+            defaultToCurves,
+            _curveSeriesData.Count > 0,
+            _curveViewStart,
+            _curveViewEnd,
+            allSnapshot.Length,
+            totalCurvePoints,
+            _curveUsePointAxis)
+        {
+            Owner = this
+        };
+        if (dialog.ShowDialog() != true || dialog.ResultOptions is null) return;
+
+        var opt = dialog.ResultOptions;
+        var isXlsx = opt.Format == Controls.ExportFileFormat.Xlsx;
+        var ext = isXlsx ? ".xlsx" : ".csv";
+        var prefix = opt.Mode == Controls.ExportDataMode.CurveSamples ? "CanStudio_Curve" : "CanStudio_CAN";
+        var saveDialog = new SaveFileDialog
+        {
+            Filter = isXlsx ? "Excel 工作簿 (*.xlsx)|*.xlsx" : "CSV 表格 (*.csv)|*.csv",
+            DefaultExt = ext,
+            AddExtension = true,
+            FileName = $"{prefix}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}"
+        };
+        if (saveDialog.ShowDialog(this) != true) return;
+
+        try
+        {
+            if (opt.Mode == Controls.ExportDataMode.RawCanFrames)
+            {
+                IReadOnlyList<CanFrame> framesToExport = allSnapshot;
+                if (opt.Scope == Controls.ExportTimeScope.CurrentCurveRange && _curveEpoch.HasValue)
+                {
+                    framesToExport = allSnapshot.Where(f =>
+                    {
+                        var t = (f.Timestamp - _curveEpoch.Value).TotalSeconds;
+                        return t >= _curveViewStart && t <= _curveViewEnd;
+                    }).ToArray();
+                }
+                if (framesToExport.Count == 0)
+                {
+                    SetStatus("所选范围内没有 CAN 帧数据。", true);
+                    return;
+                }
+                if (isXlsx)
+                {
+                    var count = await DataExportService.ExportRawFramesXlsxAsync(saveDialog.FileName, framesToExport, _lifetimeCts.Token);
+                    SetStatus($"已导出 {count:N0} 帧原始 CAN 数据到 {saveDialog.FileName}");
+                }
+                else
+                {
+                    await CsvLogService.SaveAsync(saveDialog.FileName, framesToExport, _lifetimeCts.Token);
+                    SetStatus($"已导出 {framesToExport.Count:N0} 帧原始 CAN 数据到 {saveDialog.FileName}");
+                }
+            }
+            else
+            {
+                var exportSeries = new List<CurveExportSeries>(_curveSeriesData.Count);
+                foreach (var s in _curveSeriesData)
+                {
+                    if (!s.IsValid || s.Count == 0) continue;
+                    var filterAxis = s.GetXAxis(_curveUsePointAxis);
+                    var exportXAxis = s.GetXAxis(opt.UsePointAxis);
+                    var pts = new List<(double, double)>(s.Count);
+                    for (var i = 0; i < s.Count; i++)
+                    {
+                        var filterX = filterAxis[i];
+                        if (opt.Scope == Controls.ExportTimeScope.CurrentCurveRange &&
+                            (filterX < _curveViewStart || filterX > _curveViewEnd))
+                            continue;
+                        pts.Add((exportXAxis[i], s.Values[i]));
+                    }
+                    if (pts.Count > 0)
+                        exportSeries.Add(new CurveExportSeries(s.Config.Name, pts, s.Config.Scale, s.Config.ColorHex, opt.UsePointAxis));
+                }
+
+                var count = isXlsx
+                    ? await DataExportService.ExportCurvesXlsxAsync(saveDialog.FileName, exportSeries, _lifetimeCts.Token)
+                    : await DataExportService.ExportCurvesCsvAsync(saveDialog.FileName, exportSeries, _lifetimeCts.Token);
+                SetStatus($"已导出 {count:N0} 条曲线采样数据（{exportSeries.Count} 条曲线）到 {saveDialog.FileName}");
+            }
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"导出数据失败：{ex.Message}", true);
+        }
+    }
+
+    private void RemoveCurveRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: CurveSeriesConfig config }) return;
+        CurveItems.Remove(config);
+        _curveSeriesData.RemoveAll(s => ReferenceEquals(s.Config, config));
+        RefreshCurveView();
+        SaveApplicationSettings();
+        SetStatus($"已删除曲线：{config.Name}");
+    }
+
+    private void CurveItemEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshCurveView();
+        SaveApplicationSettings();
+    }
+
+    private string PickNextCurveColor()
+    {
+        var used = CurveItems.Select(c => c.ColorHex).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var color in CurveSeriesConfig.Palette)
+            if (!used.Contains(color)) return color;
+        return CurveSeriesConfig.Palette[CurveItems.Count % CurveSeriesConfig.Palette.Length];
+    }
+
+    private static CurveSeriesData CompileCurveSeries(CurveSeriesConfig config)
+    {
+        var data = new CurveSeriesData(config);
+        if (CurveParserService.TryCompile(config.IdHex, config.ByteRange, config.DataType, config.ByteOrder, out var rule, out var error, config.ByteFilter, config.Scale))
+        {
+            data.Rule = rule;
+            data.IsValid = true;
+        }
+        else
+        {
+            data.IsValid = false;
+            data.ErrorMessage = error;
+        }
+        return data;
+    }
+
+    private double ToCurveTime(DateTimeOffset timestamp)
+    {
+        _curveEpoch ??= timestamp;
+        return Math.Max(0, (timestamp - _curveEpoch.Value).TotalSeconds);
+    }
+
+    private bool ProcessFrameForCurves(CanFrame frame)
+    {
+        if (_curveSeriesData.Count == 0) return false;
+        var updated = false;
+        for (var i = 0; i < _curveSeriesData.Count; i++)
+        {
+            var s = _curveSeriesData[i];
+            if (!s.IsValid) continue;
+            if (CurveParserService.TryDecode(s.Rule, frame, out var value))
+            {
+                s.AddSample(ToCurveTime(frame.Timestamp), value);
+                s.Config.LatestValueText = CurveParserService.FormatValue(value, s.Rule.IsFloat);
+                updated = true;
+            }
+        }
+        return updated;
+    }
+
+    private void BackfillCurveSeries(CurveSeriesData series)
+    {
+        if (!series.IsValid) return;
+        var snapshot = _allFrames.ToArray();
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            var frame = snapshot[i];
+            if (CurveParserService.TryDecode(series.Rule, frame, out var value))
+            {
+                series.AddSample(ToCurveTime(frame.Timestamp), value);
+                series.Config.LatestValueText = CurveParserService.FormatValue(value, series.Rule.IsFloat);
+            }
+        }
+    }
+
+    private void ClearAllCurveSamples()
+    {
+        _curveEpoch = null;
+        for (var i = 0; i < _curveSeriesData.Count; i++)
+            _curveSeriesData[i].ClearSamples();
+        _curveViewStart = 0;
+        _curveViewEnd = Controls.CurvePlotSurface.LiveWindowSeconds;
+        RefreshCurveView();
+    }
+
+    private void RefreshCurveView()
+    {
+        if (CurvePlot is null || CurveTimeline is null) return;
+        var (totalStart, totalEnd, latest) = GetCurveTimeBounds();
+        var liveWindow = _curveUsePointAxis ? Controls.CurvePlotSurface.LiveWindowPoints : Controls.CurvePlotSurface.LiveWindowSeconds;
+        if (CurveFollowCheck.IsChecked == true)
+        {
+            _curveViewEnd = Math.Max(liveWindow, latest);
+            _curveViewStart = Math.Max(0, _curveViewEnd - liveWindow);
+        }
+        CurvePlot.SetData(_curveSeriesData, _curveViewStart, _curveViewEnd, _curveUsePointAxis);
+        CurveTimeline.SetState(_curveSeriesData, totalStart, totalEnd, _curveViewStart, _curveViewEnd, _curveUsePointAxis);
+        var totalPoints = _curveSeriesData.Sum(s => s.Count);
+        CurveSampleSummaryText.Text = $"{_curveSeriesData.Count} 条曲线 · 共 {totalPoints:N0} 点";
+    }
+
+    private void UpdateCurveTimeline()
+    {
+        var (totalStart, totalEnd, _) = GetCurveTimeBounds();
+        CurveTimeline.SetState(_curveSeriesData, totalStart, totalEnd, _curveViewStart, _curveViewEnd, _curveUsePointAxis);
+    }
+
+    private (double Start, double End, double Latest) GetCurveTimeBounds()
+    {
+        var liveWindow = _curveUsePointAxis ? Controls.CurvePlotSurface.LiveWindowPoints : Controls.CurvePlotSurface.LiveWindowSeconds;
+        var latest = 0.0;
+        var first = double.PositiveInfinity;
+        for (var i = 0; i < _curveSeriesData.Count; i++)
+        {
+            var s = _curveSeriesData[i];
+            if (!s.Config.Enabled || !s.IsValid || s.Count == 0) continue;
+            var xData = s.GetXAxis(_curveUsePointAxis);
+            if (xData[0] < first) first = xData[0];
+            if (xData[^1] > latest) latest = xData[^1];
+        }
+        var start = double.IsFinite(first) ? Math.Min(0, first) : 0;
+        var end = CurveFollowCheck.IsChecked == true
+            ? Math.Max(liveWindow, latest)
+            : Math.Max(liveWindow, Math.Max(latest, _curveViewEnd));
+        return (start, end, latest);
     }
 
     private void ApiButton_Click(object sender, RoutedEventArgs e)
@@ -845,4 +1521,228 @@ public partial class MainWindow : Window
     private Brush FindBrush(string key) => (Brush)FindResource(key);
     private void SetStatus(string text, bool error = false) { StatusText.Text = text; StatusText.Foreground = error ? FindBrush("DangerBrush") : FindBrush("TextMutedBrush"); }
     private static string FormatId(uint id, bool extended) => extended ? $"0x{id:X8}" : $"0x{id:X3}";
+
+    private void DbcButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dbcDatabase is null)
+        {
+            LoadDbcInteractive();
+            return;
+        }
+        _dbcEnabled = !_dbcEnabled;
+        UpdateDbcUiState();
+        RecomputeAllFramesDbc();
+        ScheduleSaveSettings();
+        SetStatus(_dbcEnabled
+            ? $"已开启 DBC 解析：{_dbcDatabase.FileName}（{_dbcDatabase.Messages.Count} 条报文）"
+            : "已隐藏 DBC 解析列");
+    }
+
+    private void LoadDbcButton_Click(object sender, RoutedEventArgs e) => LoadDbcInteractive();
+
+    private void LoadDbcInteractive()
+    {
+        var dialog = new OpenFileDialog
+        {
+            Filter = "DBC 协议文件 (*.dbc)|*.dbc|所有文件 (*.*)|*.*",
+            Title = "选择 DBC 文件"
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        TryLoadDbcFile(dialog.FileName, enable: true, notify: true);
+        ScheduleSaveSettings();
+    }
+
+    private void TryLoadDbcFile(string path, bool enable, bool notify)
+    {
+        try
+        {
+            var db = DbcService.LoadFile(path);
+            _dbcDatabase = db;
+            _dbcFilePath = path;
+            _dbcEnabled = enable;
+
+            DbcMessages.Clear();
+            foreach (var msg in db.Messages) DbcMessages.Add(msg);
+            if (DbcMessages.Count > 0) DbcMessageCombo.SelectedIndex = 0;
+
+            UpdateDbcUiState();
+            RecomputeAllFramesDbc();
+            if (notify)
+                SetStatus($"已加载 DBC：{db.FileName}（{db.Messages.Count} 条报文，{db.SignalCount} 个信号）");
+        }
+        catch (Exception ex)
+        {
+            if (notify) SetStatus($"加载 DBC 失败：{ex.Message}", true);
+        }
+    }
+
+    private void ClearDbcButton_Click(object sender, RoutedEventArgs e)
+    {
+        _dbcDatabase = null;
+        _dbcFilePath = null;
+        _dbcEnabled = false;
+        DbcMessages.Clear();
+        DbcSendSignals.Clear();
+        DbcPreviewText.Text = string.Empty;
+        UpdateDbcUiState();
+        RecomputeAllFramesDbc();
+        ScheduleSaveSettings();
+        SetStatus("已卸载 DBC 文件");
+    }
+
+    private void ViewDbcDictButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_dbcDatabase is null) return;
+        var dialog = new Controls.DbcViewerDialog(_dbcDatabase, _darkMode) { Owner = this };
+        dialog.ShowDialog();
+    }
+
+    private void UpdateDbcUiState()
+    {
+        var hasDb = _dbcDatabase is not null;
+        SetToggleStyle(DbcButton, hasDb && _dbcEnabled);
+        DbcColumn.Visibility = hasDb && _dbcEnabled ? Visibility.Visible : Visibility.Collapsed;
+        DbcViewDictButton.IsEnabled = hasDb;
+        DbcClearButton.IsEnabled = hasDb;
+        DbcMessageCombo.IsEnabled = hasDb && DbcMessages.Count > 0;
+        DbcToBasicButton.IsEnabled = hasDb && DbcMessageCombo.SelectedItem is DbcMessage;
+        DbcSendButton.IsEnabled = _session.Status.Connected && hasDb && DbcMessageCombo.SelectedItem is DbcMessage;
+        DbcFileStatusText.Text = hasDb
+            ? $"{_dbcDatabase!.FileName} ({_dbcDatabase.Messages.Count} 条报文 / {_dbcDatabase.SignalCount} 个信号)"
+            : "未加载 DBC 文件";
+        UpdateDbcPreview();
+    }
+
+    private void ApplyDbcDecode(CanFrame frame)
+    {
+        if (_dbcDatabase is null)
+        {
+            frame.DbcText = string.Empty;
+            return;
+        }
+        var decoded = DbcService.DecodeFrame(_dbcDatabase, frame);
+        frame.DbcText = decoded?.SummaryText ?? string.Empty;
+    }
+
+    private void RecomputeAllFramesDbc()
+    {
+        var snapshot = _allFrames.ToArray();
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            if (_dbcEnabled && _dbcDatabase is not null)
+                ApplyDbcDecode(snapshot[i]);
+            else
+                snapshot[i].DbcText = string.Empty;
+        }
+        FramesGrid.Items.Refresh();
+        if (_searchFilter.Length > 0) RebuildVisibleFrames();
+    }
+
+    private void DbcMessageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        DbcSendSignals.Clear();
+        if (DbcMessageCombo.SelectedItem is DbcMessage msg)
+        {
+            foreach (var sig in msg.Signals)
+            {
+                var initVal = sig.Minimum <= 0 && sig.Maximum >= 0 ? 0 : sig.Minimum;
+                DbcSendSignals.Add(new DbcSendSignalItem
+                {
+                    Signal = sig,
+                    ValueText = initVal.ToString("G6", CultureInfo.InvariantCulture)
+                });
+            }
+        }
+        DbcToBasicButton.IsEnabled = DbcMessageCombo.SelectedItem is DbcMessage;
+        DbcSendButton.IsEnabled = _session.Status.Connected && DbcMessageCombo.SelectedItem is DbcMessage;
+        UpdateDbcPreview();
+    }
+
+    private void DbcSignalsGrid_CellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+    {
+        Dispatcher.InvokeAsync(UpdateDbcPreview, DispatcherPriority.Background);
+    }
+
+    private bool TryBuildDbcSendRequest(out SendFrameRequest request, out string error)
+    {
+        request = default!;
+        error = string.Empty;
+        if (DbcMessageCombo.SelectedItem is not DbcMessage msg)
+        {
+            error = "请先选择一条 DBC 报文。";
+            return false;
+        }
+        var values = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var item in DbcSendSignals)
+        {
+            if (!double.TryParse(item.ValueText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var num) || !double.IsFinite(num))
+            {
+                error = $"信号 {item.Name} 的物理值 “{item.ValueText}” 无效。";
+                return false;
+            }
+            values[item.Name] = num;
+        }
+        var bytes = DbcService.EncodeMessage(msg, values);
+        request = new SendFrameRequest(msg.Id, bytes, msg.Extended, false);
+        return true;
+    }
+
+    private void UpdateDbcPreview()
+    {
+        if (DbcPreviewText is null) return;
+        if (DbcMessageCombo.SelectedItem is not DbcMessage msg)
+        {
+            DbcPreviewText.Text = string.Empty;
+            return;
+        }
+        if (TryBuildDbcSendRequest(out var req, out var err))
+        {
+            var hex = string.Join(" ", req.Data.Select(b => b.ToString("X2")));
+            DbcPreviewText.Text = $"{FormatId(req.Id, req.Extended)}  [{req.Data.Length}]  {hex}";
+            DbcPreviewText.Foreground = FindBrush("AccentBrush");
+        }
+        else
+        {
+            DbcPreviewText.Text = err;
+            DbcPreviewText.Foreground = FindBrush("DangerBrush");
+        }
+    }
+
+    private void DbcToBasicButton_Click(object sender, RoutedEventArgs e)
+    {
+        DbcSignalsGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        DbcSignalsGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        if (!TryBuildDbcSendRequest(out var req, out var err))
+        {
+            SetStatus(err, true);
+            return;
+        }
+        SendIdTextBox.Text = req.Extended ? $"{req.Id:X8}" : $"{req.Id:X3}";
+        SendDataTextBox.Text = string.Join(" ", req.Data.Select(b => b.ToString("X2")));
+        ExtendedCheck.IsChecked = req.Extended;
+        RemoteCheck.IsChecked = false;
+        OperationTabControl.SelectedIndex = 0;
+        SetStatus($"已将 DBC 报文填入基本发送：{FormatId(req.Id, req.Extended)}");
+    }
+
+    private async void DbcSendButton_Click(object sender, RoutedEventArgs e)
+    {
+        DbcSignalsGrid.CommitEdit(DataGridEditingUnit.Cell, true);
+        DbcSignalsGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        if (!TryBuildDbcSendRequest(out var req, out var err))
+        {
+            SetStatus(err, true);
+            return;
+        }
+        try
+        {
+            await _session.SendAsync(req, _lifetimeCts.Token);
+            UpdateDbcPreview();
+            SetStatus($"已发送 DBC 帧 {FormatId(req.Id, req.Extended)}  [{req.Data.Length}]  {string.Join(" ", req.Data.Select(b => b.ToString("X2")))}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus(ex.Message, true);
+        }
+    }
 }

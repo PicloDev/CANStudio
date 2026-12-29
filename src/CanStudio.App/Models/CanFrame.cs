@@ -26,6 +26,7 @@ public sealed record CanFrame
     [JsonIgnore] public string FrameTypeText => Remote ? "远程帧" : "数据帧";
     [JsonIgnore] public string FormatText => Extended ? "扩展帧" : "标准帧";
     [JsonIgnore] public string DataText => _dataText ??= Remote ? "—" : FormatHexBytes(Data);
+    [JsonIgnore] public string DbcText { get; set; } = string.Empty;
 
     public bool Equals(CanFrame? other) =>
         other is not null &&

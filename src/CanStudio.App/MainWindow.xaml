@@ -1,6 +1,7 @@
 <Window x:Class="CanStudio.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:CanStudio.Controls"
         Title="CanStudio — CAN Bus Workbench-Gejiajun Chupin-Bishu Jingpin" Width="1440" Height="900" MinWidth="1120" MinHeight="720"
         WindowStartupLocation="CenterScreen" Background="{DynamicResource WindowBrush}" Icon="Assets/CanStudio.ico">
   <Grid Background="{DynamicResource WindowBrush}">
@@ -27,7 +28,7 @@
     <Grid Grid.Row="1" Margin="18" Background="{DynamicResource WindowBrush}">
       <Grid.ColumnDefinitions><ColumnDefinition Width="286"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
-      <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="{DynamicResource WindowBrush}">
+      <ScrollViewer x:Name="LeftCardsScroll" Grid.Column="0" VerticalScrollBarVisibility="Auto" Background="{DynamicResource WindowBrush}">
         <StackPanel>
           <Border Style="{StaticResource Card}">
             <StackPanel>
@@ -56,7 +57,7 @@
               </Grid>
               <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Button Click="ClearButton_Click" Content="清空"/>
-                <Button Grid.Column="2" Click="SaveButton_Click" Content="保存 CSV"/>
+                <Button Grid.Column="2" Click="ExportDataButton_Click" Content="导出数据" ToolTip="导出原始 CAN 数据或曲线解析数据（XLSX / CSV）"/>
               </Grid>
             </StackPanel>
           </Border>
@@ -73,21 +74,84 @@
         </StackPanel>
       </ScrollViewer>
 
+      <Border x:Name="CurveListCard" Grid.Column="0" Style="{StaticResource Card}" Padding="12" Visibility="Collapsed">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+              <Grid Margin="2,0,2,10">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="曲线列表" FontSize="15" FontWeight="SemiBold"/>
+                <TextBlock Grid.Column="1" Text="双击编辑" Foreground="{DynamicResource TextMutedBrush}" FontSize="11"/>
+              </Grid>
+              <ListBox Grid.Row="1" x:Name="CurveListGrid" ItemsSource="{Binding CurveItems}" MouseDoubleClick="CurveListGrid_MouseDoubleClick" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                    <Setter Property="Padding" Value="0"/>
+                    <Setter Property="Margin" Value="0,0,0,6"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <Border x:Name="ItemBorder" Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6">
+                            <ContentPresenter/>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                              <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource GridHoverBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                              <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource GridSelectionBrush}"/>
+                              <Setter TargetName="ItemBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Grid ToolTip="双击编辑此曲线配置">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                      </Grid.ColumnDefinitions>
+                      <CheckBox IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Click="CurveItemEnabled_Click" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <Border Grid.Column="1" Width="16" Height="4" CornerRadius="2" Background="{Binding ColorHex}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                      <TextBlock Grid.Column="2" Text="{Binding Name, Mode=OneWay}" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                      <TextBlock Grid.Column="3" Text="{Binding IdHex, Mode=OneWay}" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" Margin="6,0,6,0" VerticalAlignment="Center"/>
+                      <Button Grid.Column="4" Content="×" Click="RemoveCurveRow_Click" Padding="5,0" FontSize="12" MinWidth="20" Height="20" ToolTip="删除此曲线"/>
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </Grid>
+          </Border>
+
       <Grid Grid.Column="2">
-        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="14"/><RowDefinition Height="300"/></Grid.RowDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition x:Name="RightGapRow" Height="14"/><RowDefinition x:Name="OperationRow" Height="300"/></Grid.RowDefinitions>
         <Border Style="{StaticResource Card}" Padding="0">
           <Grid>
             <Grid.RowDefinitions><RowDefinition Height="54"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Grid Grid.Row="0" Margin="16,0">
-              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock Text="CAN 帧" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/><Border Background="#174F7CFF" CornerRadius="8" Height="20" VerticalAlignment="Center" Margin="9,0,0,0" Padding="8,0"><TextBlock x:Name="VisibleCountText" Text="0 条" Foreground="{DynamicResource AccentBrush}" FontSize="11" VerticalAlignment="Center"/></Border></StackPanel>
-              <Button Grid.Column="1" x:Name="AdvancedFilterButton" Content="高级筛选" Click="AdvancedFilterButton_Click" Padding="12,7" Margin="14,8,8,8"/>
-              <Button Grid.Column="2" x:Name="HideTxButton" Content="隐藏发送" Click="HideTxButton_Click" Padding="12,7" Margin="0,8,10,8" ToolTip="点击隐藏或恢复显示发送帧"/>
-              <Button Grid.Column="3" x:Name="HideRxButton" Content="隐藏接收" Click="HideRxButton_Click" Padding="12,7" Margin="0,8,10,8" ToolTip="点击隐藏或恢复显示接收帧"/>
-              <TextBlock Grid.Column="4" Text="筛选" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0"/>
-              <TextBox Grid.Column="5" x:Name="FilterTextBox" Width="180" Margin="0,9,10,9" TextChanged="FilterTextBox_TextChanged" ToolTip="按 ID 或数据过滤"/>
-              <CheckBox Grid.Column="6" x:Name="AutoScrollCheck" Content="自动滚动" IsChecked="True"/>
-              <CheckBox Grid.Column="7" x:Name="PauseDisplayCheck" Content="暂停显示"/>
+              <Button Grid.Column="1" x:Name="AdvancedFilterButton" Content="高级筛选" Click="AdvancedFilterButton_Click" Padding="11,7" Margin="12,8,6,8"/>
+              <Button Grid.Column="2" x:Name="HideTxButton" Content="隐藏发送" Click="HideTxButton_Click" Padding="11,7" Margin="0,8,6,8" ToolTip="点击隐藏或恢复显示发送帧"/>
+              <Button Grid.Column="3" x:Name="HideRxButton" Content="隐藏接收" Click="HideRxButton_Click" Padding="11,7" Margin="0,8,6,8" ToolTip="点击隐藏或恢复显示接收帧"/>
+              <Button Grid.Column="4" x:Name="CurveModeButton" Content="曲线" Click="CurveModeButton_Click" Padding="12,7" Margin="0,8,6,8" ToolTip="点击切换到曲线显示模式，再次点击返回帧列表"/>
+              <Button Grid.Column="5" x:Name="DbcButton" Content="DBC" Click="DbcButton_Click" Padding="11,7" Margin="0,8,6,8" ToolTip="加载或切换 DBC 协议解析（未加载时点击选择 .dbc 文件）"/>
+              <Button Grid.Column="6" Content="导出配置" Click="ExportConfigButton_Click" Padding="11,7" Margin="0,8,6,8" ToolTip="将所有设置（连接、筛选、发送列表、曲线等）导出为 INI 文件"/>
+              <Button Grid.Column="7" Content="导入配置" Click="ImportConfigButton_Click" Padding="11,7" Margin="0,8,6,8" ToolTip="从 INI 文件导入所有设置并立即应用"/>
+              <Button Grid.Column="8" x:Name="CurveConnectButton" Style="{StaticResource PrimaryButton}" Content="连接设备" Click="ConnectButton_Click" Padding="12,7" Margin="0,8,10,8" Visibility="Collapsed" ToolTip="使用已保存的驱动/设备/通道/波特率连接或断开 CAN 设备"/>
+              <TextBlock Grid.Column="9" Text="筛选" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0"/>
+              <TextBox Grid.Column="10" x:Name="FilterTextBox" Width="140" Margin="0,9,10,9" TextChanged="FilterTextBox_TextChanged" ToolTip="按 ID、数据或 DBC 解析内容过滤"/>
+              <CheckBox Grid.Column="11" x:Name="AutoScrollCheck" Content="自动滚动" IsChecked="True"/>
+              <CheckBox Grid.Column="12" x:Name="PauseDisplayCheck" Content="暂停显示"/>
             </Grid>
             <Popup x:Name="AdvancedFilterPopup" Grid.Row="0" PlacementTarget="{Binding ElementName=AdvancedFilterButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
               <Border Style="{StaticResource Card}" Width="500" Margin="0,4,0,0" Padding="12" Effect="{x:Null}">
@@ -122,13 +186,50 @@
                 <DataGridTextColumn Header="格式" Binding="{Binding FormatText}" Width="90"/>
                 <DataGridTextColumn Header="类型" Binding="{Binding FrameTypeText}" Width="86"/>
                 <DataGridTextColumn Header="长度" Binding="{Binding DataLength}" Width="72"/>
-                <DataGridTextColumn Header="数据 (HEX)" Binding="{Binding DataText}" Width="*" MinWidth="240"/>
+                <DataGridTextColumn Header="数据 (HEX)" Binding="{Binding DataText}" Width="210"/>
+                <DataGridTextColumn x:Name="DbcColumn" Header="DBC 解析" Binding="{Binding DbcText}" Width="*" MinWidth="220" Visibility="Collapsed"/>
               </DataGrid.Columns>
             </DataGrid>
+
+            <Grid Grid.Row="1" x:Name="CurveModePanel" Visibility="Collapsed" Background="{DynamicResource SurfaceBrush}">
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="54"/>
+              </Grid.RowDefinitions>
+
+              <Border Grid.Row="0" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1" Background="{DynamicResource SurfaceAltBrush}" Padding="12,6">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Button Style="{StaticResource PrimaryButton}" Content="+ 添加曲线" Click="AddCurveButton_Click" Padding="11,4" Margin="0,0,8,0" ToolTip="弹出选项框添加需要解析显示的曲线"/>
+                  <Button Grid.Column="1" x:Name="CurvePauseButton" Content="Ⅱ  暂停曲线" Click="CurvePauseButton_Click" Padding="10,4" Margin="0,0,8,0" ToolTip="暂停曲线刷新，CAN 接收继续"/>
+                  <Button Grid.Column="2" Content="↺  重置视图" Click="CurveResetView_Click" Padding="10,4" Margin="0,0,8,0" ToolTip="恢复跟随最新并自动缩放 Y 轴"/>
+                  <Button Grid.Column="3" Content="清空曲线" Click="CurveClearSamples_Click" Padding="10,4" Margin="0,0,8,0" ToolTip="清空已采样曲线点，保留曲线配置"/>
+                  <Button Grid.Column="4" Content="导出数据" Click="CurveExportButton_Click" Padding="10,4" Margin="0,0,12,0" ToolTip="参考 JLinkWatch：导出原始 CAN 数据或曲线解析数据"/>
+                  <CheckBox Grid.Column="5" x:Name="CurveFollowCheck" Content="跟随最新" IsChecked="True" Checked="CurveFollowCheck_Changed" Unchecked="CurveFollowCheck_Changed"/>
+                  <TextBlock Grid.Column="6" x:Name="CurveHintText" Text="滚轮缩放时间 · Shift+滚轮缩放 Y · 拖动平移 · 悬停查看数值" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+                </Grid>
+              </Border>
+
+              <controls:CurvePlotSurface Grid.Row="1" x:Name="CurvePlot" MinHeight="120"/>
+
+              <Grid Grid.Row="2" Margin="14,3,14,2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <ComboBox x:Name="CurveXAxisCombo" SelectionChanged="CurveXAxisCombo_SelectionChanged" Padding="7,2" FontSize="11" MinWidth="74" SelectedIndex="0" ToolTip="切换曲线横轴为时间轴或采样点数轴">
+                  <ComboBoxItem Content="时间轴" Tag="Time"/>
+                  <ComboBoxItem Content="点数轴" Tag="Points"/>
+                </ComboBox>
+                <TextBlock Grid.Column="1" Text="· 拖动选区回看" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" Margin="6,0,0,0"/>
+                <TextBlock Grid.Column="2" x:Name="CurveSampleSummaryText" Text="0 条曲线" Foreground="{DynamicResource TextMutedBrush}" FontSize="11" HorizontalAlignment="Right"/>
+              </Grid>
+
+              <controls:CurveTimelineSurface Grid.Row="3" x:Name="CurveTimeline" Margin="0,0,0,6"/>
+            </Grid>
           </Grid>
         </Border>
 
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="12,6,12,12">
+        <Border Grid.Row="2" x:Name="OperationCard" Style="{StaticResource Card}" Padding="12,6,12,12">
           <TabControl x:Name="OperationTabControl">
             <TabItem Header="基本操作">
               <Grid Margin="4,14,4,0">
@@ -196,6 +297,38 @@
                   <StackPanel Margin="0,10,0,0"><TextBlock Text="批次间隔 (ms)" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,5"/><TextBox x:Name="AdvancedBatchGapTextBox" Text="50"/></StackPanel>
                   <Grid Margin="0,10,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions><Button x:Name="AdvancedSendButton" Style="{StaticResource PrimaryButton}" Click="AdvancedSendButton_Click" Content="发送列表" IsEnabled="False"/><Button x:Name="AdvancedStopButton" Grid.Column="2" Click="AdvancedStopButton_Click" Content="停止" IsEnabled="False"/></Grid>
                   <Grid Margin="0,8,0,0"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions><Button Click="ExportAdvancedList_Click" Content="导出列表"/><Button Grid.Column="2" Click="ImportAdvancedList_Click" Content="导入列表"/></Grid>
+                </StackPanel>
+              </Grid>
+            </TabItem>
+            <TabItem Header="DBC 发送">
+              <Grid Margin="4,8,4,0">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid Margin="0,0,0,8">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="12"/><ColumnDefinition Width="260"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Button Content="加载 DBC" Style="{StaticResource PrimaryButton}" Click="LoadDbcButton_Click" Padding="11,5" Margin="0,0,6,0"/>
+                  <Button Grid.Column="1" x:Name="DbcViewDictButton" Content="查看字典" Click="ViewDbcDictButton_Click" Padding="11,5" Margin="0,0,6,0" IsEnabled="False"/>
+                  <Button Grid.Column="2" x:Name="DbcClearButton" Content="卸载 DBC" Click="ClearDbcButton_Click" Padding="11,5" Margin="0,0,8,0" IsEnabled="False"/>
+                  <TextBlock Grid.Column="3" x:Name="DbcFileStatusText" Text="未加载 DBC 文件" Foreground="{DynamicResource TextMutedBrush}" FontSize="11.5" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Column="5" x:Name="DbcMessageCombo" ItemsSource="{Binding DbcMessages}" DisplayMemberPath="DisplayText" SelectionChanged="DbcMessageCombo_SelectionChanged" IsEnabled="False" Padding="8,4"/>
+                  <TextBlock Grid.Column="6" x:Name="DbcPreviewText" Text="" Foreground="{DynamicResource AccentBrush}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                </Grid>
+                <DataGrid Grid.Row="1" x:Name="DbcSignalsGrid" ItemsSource="{Binding DbcSendSignals}" AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" RowBackground="{DynamicResource GridRowBrush}" AlternatingRowBackground="{DynamicResource GridAltRowBrush}" HorizontalGridLinesBrush="{DynamicResource GridLineBrush}" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrush}" CellEditEnding="DbcSignalsGrid_CellEditEnding">
+                  <DataGrid.Resources>
+                    <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}"/><Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/><Setter Property="Padding" Value="8,5"/><Setter Property="BorderBrush" Value="{DynamicResource GridLineBrush}"/><Setter Property="BorderThickness" Value="0,0,0,1"/></Style>
+                    <Style TargetType="DataGridCell"><Setter Property="Foreground" Value="{DynamicResource TextBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource GridLineBrush}"/><Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="Padding" Value="6,3"/></Style>
+                  </DataGrid.Resources>
+                  <DataGrid.Columns>
+                    <DataGridTextColumn Header="信号名" Binding="{Binding Name}" IsReadOnly="True" Width="170"/>
+                    <DataGridTextColumn Header="物理值" Binding="{Binding ValueText, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+                    <DataGridTextColumn Header="单位" Binding="{Binding Unit}" IsReadOnly="True" Width="64"/>
+                    <DataGridTextColumn Header="范围" Binding="{Binding RangeText}" IsReadOnly="True" Width="115"/>
+                    <DataGridTextColumn Header="类型/字节序" Binding="{Binding FormatInfo}" IsReadOnly="True" Width="140"/>
+                    <DataGridTextColumn Header="值表 / 备注" Binding="{Binding Hint}" IsReadOnly="True" Width="*" MinWidth="180"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+                <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                  <Button x:Name="DbcToBasicButton" Content="填入基本发送" Click="DbcToBasicButton_Click" Padding="12,5" Margin="0,0,8,0" IsEnabled="False"/>
+                  <Button x:Name="DbcSendButton" Style="{StaticResource PrimaryButton}" Content="发送 DBC 帧" Click="DbcSendButton_Click" Padding="14,5" IsEnabled="False"/>
                 </StackPanel>
               </Grid>
             </TabItem>

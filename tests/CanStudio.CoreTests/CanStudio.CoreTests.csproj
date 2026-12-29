@@ -6,7 +6,16 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\CanStudio.App\Models\AdvancedFilterItem.cs" Link="AdvancedFilterItem.cs" />
     <Compile Include="..\..\src\CanStudio.App\Models\AdvancedSendItem.cs" Link="AdvancedSendItem.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Models\CanFrame.cs" Link="CanFrame.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Models\CurveSeriesConfig.cs" Link="CurveSeriesConfig.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Models\DbcModels.cs" Link="DbcModels.cs" />
     <Compile Include="..\..\src\CanStudio.App\Services\AdvancedListTextService.cs" Link="AdvancedListTextService.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\AppSettingsService.cs" Link="AppSettingsService.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\ConfigIniService.cs" Link="ConfigIniService.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\CurveParserService.cs" Link="CurveParserService.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\DataExportService.cs" Link="DataExportService.cs" />
+    <Compile Include="..\..\src\CanStudio.App\Services\DbcService.cs" Link="DbcService.cs" />
   </ItemGroup>
 </Project>

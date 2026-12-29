@@ -154,18 +154,27 @@
               <CheckBox Grid.Column="12" x:Name="PauseDisplayCheck" Content="暂停显示"/>
             </Grid>
             <Popup x:Name="AdvancedFilterPopup" Grid.Row="0" PlacementTarget="{Binding ElementName=AdvancedFilterButton}" Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-              <Border Style="{StaticResource Card}" Width="500" Margin="0,4,0,0" Padding="12" Effect="{x:Null}">
-                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="170"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                  <Grid Margin="2,0,2,9"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="高级筛选条件" FontWeight="SemiBold" FontSize="14"/><TextBlock Grid.Column="1" Text="条件之间为“或”" Foreground="{DynamicResource TextMutedBrush}" FontSize="11"/></Grid>
+              <Border Style="{StaticResource Card}" Width="580" Margin="0,4,0,0" Padding="12" Effect="{x:Null}">
+                <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="260"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Grid Margin="2,0,2,9"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock Text="勾选帧 ID" FontWeight="SemiBold" FontSize="14"/><TextBlock Grid.Column="1" Text="缓存与 DBC 中的 ID · 满足任一勾选条件即显示" Foreground="{DynamicResource TextMutedBrush}" FontSize="11"/></Grid>
                   <DataGrid Grid.Row="1" x:Name="AdvancedFilterGrid" ItemsSource="{Binding AdvancedFilterItems}" AutoGenerateColumns="False" CanUserAddRows="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" RowBackground="{DynamicResource GridRowBrush}" AlternatingRowBackground="{DynamicResource GridAltRowBrush}" HorizontalGridLinesBrush="{DynamicResource GridLineBrush}" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrush}">
                     <DataGrid.Columns>
+                      <DataGridTemplateColumn Header="启用" Width="54">
+                        <DataGridTemplateColumn.CellTemplate>
+                          <DataTemplate><CheckBox IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                      </DataGridTemplateColumn>
                       <DataGridTemplateColumn Header="帧格式" Width="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><ComboBox ItemsSource="{Binding DataContext.FrameFormats, RelativeSource={RelativeSource AncestorType=DataGrid}}" SelectedItem="{Binding FrameFormat, UpdateSourceTrigger=PropertyChanged}" Padding="3"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                       <DataGridTemplateColumn Header="帧类型" Width="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><ComboBox ItemsSource="{Binding DataContext.FrameTypes, RelativeSource={RelativeSource AncestorType=DataGrid}}" SelectedItem="{Binding FrameType, UpdateSourceTrigger=PropertyChanged}" Padding="3"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-                      <DataGridTextColumn Header="帧 ID（留空为全部）" Binding="{Binding Id, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                      <DataGridTextColumn Header="帧 ID（HEX，空白匹配同类全部）" Binding="{Binding Id, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
                     </DataGrid.Columns>
                   </DataGrid>
-                  <Grid Grid.Row="2" Margin="0,9,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <StackPanel Orientation="Horizontal"><Button Click="AddFilterRow_Click" Content="+" ToolTip="增加筛选条件" Width="40" Padding="7,4" Margin="0,0,7,0"/><Button Click="RemoveFilterRow_Click" Content="−" ToolTip="减最后一条筛选条件" Width="40" Padding="7,4"/></StackPanel>
+                  <TextBlock Grid.Row="2" x:Name="FilterError" Foreground="{DynamicResource TextBrush}" Margin="2,3,0,0"/>
+                  <Grid Grid.Row="3" Margin="0,9,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="8"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal"><Button Click="AddFilterRow_Click" Content="+" ToolTip="增加筛选条件" Width="40" Padding="7,4" Margin="0,0,7,0"/><Button Click="RemoveFilterRow_Click" Content="−" ToolTip="删除选中行" Width="40" Padding="7,4"/>
+                      <Button x:Name="SelectFilterIds" Click="SelectFilters_Click" Content="全选 ID" Padding="10,6" Margin="10,0,6,0"/>
+                      <Button Click="SelectFilters_Click" Content="全不选" Padding="10,6"/>
+                    </StackPanel>
                     <Button Grid.Column="2" Click="ClearAdvancedFilter_Click" Content="清除筛选" Padding="12,6"/>
                     <Button Grid.Column="4" Style="{StaticResource PrimaryButton}" Click="ApplyAdvancedFilter_Click" Content="应用筛选" Padding="12,6"/>
                   </Grid>

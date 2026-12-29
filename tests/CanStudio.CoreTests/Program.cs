@@ -253,3 +253,5 @@ File.WriteAllText(filterPath, "[AdvancedFilter]\nEnabled=True\nCount=1\n[Advance
 if (ConfigIniService.Load(filterPath).AdvancedFilterItems?.Single().Enabled != true)
     throw new InvalidOperationException("旧版 INI 筛选条件应默认启用。");
 Console.WriteLine("PASS: 高级筛选候选 ID、多选、通配、帧类型和 INI 兼容性验证通过。");
+
+await UpdateTests.RunAsync(args.Length == 2 && args[0] == "--package" ? args[1] : null);
